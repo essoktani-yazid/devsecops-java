@@ -1,0 +1,55 @@
+name: Trivy detection tests
+on:
+  push:
+    branches: [test/trivy-detection]
+permissions:
+  contents: read
+jobs:
+  sca-detection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Scan the test SBOM
+        id: scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: tests/trivy/commons-text-1.9.cdx.json
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: json
+          output: sca-result.json
+      - name: Verify CVE-2022-42889 is detected and blocks the scan
+        env:
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          test "$SCAN_OUTCOME" = failure
+          jq -e '[.Results[]?.Vulnerabilities[]? | select(.VulnerabilityID == "CVE-2022-42889" and .InstalledVersion == "1.9") | {VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Severity}] | if length > 0 then . else error("Expected vulnerability missing") end' sca-result.json
+
+  secret-detection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Scan the synthetic marker
+        id: scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_SECRET_CONFIG: tests/trivy/trivy-secret.yaml
+        with:
+          scan-type: fs
+          scan-ref: tests/trivy/secret
+          scanners: secret
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: json
+          output: secret-result.json
+          cache: 'false'
+      - name: Verify that the synthetic marker is detected and blocks the scan
+        env:
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          test "$SCAN_OUTCOME" = failure
+          jq -e '[.Results[]?.Secrets[]? | select(.RuleID == "workshop-fake-secret") | {RuleID, Severity, StartLine}] | if length > 0 then . else error("Expected marker missing") end' secret-result.json
